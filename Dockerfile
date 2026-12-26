@@ -1,19 +1,18 @@
-FROM --platform=linux/amd64 ubnt/unms:3.1.73 as unms
-FROM --platform=linux/amd64 ubnt/unms-nginx:3.1.73 as unms-nginx
-FROM --platform=linux/amd64 ubnt/unms-netflow:3.1.73 as unms-netflow
-FROM --platform=linux/amd64 ubnt/unms-crm:4.6.20 as unms-crm
-FROM --platform=linux/amd64 ubnt/unms-siridb:3.1.73 as unms-siridb
-FROM --platform=linux/amd64 ubnt/unms-postgres:3.1.73 as unms-postgres
+FROM --platform=linux/amd64 ubnt/unms:3.2.10 as unms
+FROM --platform=linux/amd64 ubnt/unms-nginx:3.2.10 as unms-nginx
+FROM --platform=linux/amd64 ubnt/unms-netflow:3.2.10 as unms-netflow
+FROM --platform=linux/amd64 ubnt/unms-crm:4.6.21 as unms-crm
+FROM --platform=linux/amd64 ubnt/unms-siridb:3.2.10 as unms-siridb
+FROM --platform=linux/amd64 ubnt/unms-postgres:3.2.10 as unms-postgres
 FROM rabbitmq:3.7.28-alpine as rabbitmq
-FROM timescale/timescaledb:2.18.2-pg17 as timescaledb
+FROM timescale/timescaledb:2.32.1-pg17 as timescaledb
 
-# TimescaleDB 2.18.2 with the upstream fix for postgresql17 >= 17.12 (timescale/timescaledb#11038)
+# TimescaleDB built against the Alpine postgresql17 packages; 2.32.1 carries the
+# postgresql17 >= 17.12 fix that 2.18.2 needed as a patch.
 FROM nico640/s6-alpine-node:22.23.4-3.23 as timescaledb-build
-COPY patches/timescaledb-2.18.2-portal-status.patch /tmp/
 RUN set -x \
     && apk add --no-cache build-base cmake git postgresql17 postgresql17-dev openssl-dev \
-    && git clone --depth 1 --branch 2.18.2 https://github.com/timescale/timescaledb.git /tmp/timescaledb \
-    && git -C /tmp/timescaledb apply /tmp/timescaledb-2.18.2-portal-status.patch \
+    && git clone --depth 1 --branch 2.32.1 https://github.com/timescale/timescaledb.git /tmp/timescaledb \
     && cmake -S /tmp/timescaledb -B /tmp/timescaledb/build -DPG_CONFIG=/usr/libexec/postgresql17/pg_config \
        -DREGRESS_CHECKS=OFF -DTAP_CHECKS=OFF -DWARNINGS_AS_ERRORS=OFF -DGENERATE_DOWNGRADE_SCRIPT=OFF \
     && make -C /tmp/timescaledb/build -j"$(nproc)" install DESTDIR=/out
@@ -24,7 +23,7 @@ ARG TARGETARCH
 # base deps postgres 17, certbot
 RUN set -x \
     && apk upgrade --no-cache \
-    && apk add --no-cache certbot gzip bash vim dumb-init openssl libcap sudo \
+    && apk add --no-cache certbot python3 gzip bash vim dumb-init openssl libcap sudo \
        pcre pcre2 yajl gettext coreutils make argon2-libs jq tar xz \
        libzip gmp icu c-client supervisor libuv su-exec gnu-libiconv git libsodium \
        postgresql17 postgresql17-client postgresql17-contrib libpng libwebp libjpeg-turbo \
@@ -111,35 +110,42 @@ RUN grep -lr "nginx:nginx" /usr/src/ucrm/ | xargs sed -i 's/nginx:nginx/unms:unm
     && sed -i "s#crm-extra-programs-enabled && run-parts /etc/periodic/daily#run-parts /etc/periodic/daily#g" /tmp/crontabs/server
 # end unms-crm #
 
-# start openresty #
-ENV OPEN_RESTY_VERSION=openresty-1.29.2.5
+# start nginx #
+# UISP 3.2 replaced OpenResty with stock Nginx: the Lua API moved into controller.py,
+# so the configure options below mirror the component image's own `nginx -V`.
+ENV NGINX_VERSION=nginx-1.30.8
 
 WORKDIR /tmp/src
 
-RUN apk add --no-cache --virtual .build-deps gcc g++ pcre-dev openssl-dev zlib-dev perl ccache \
-    libxslt-dev gd-dev geoip-dev linux-headers \
+RUN apk add --no-cache --virtual .build-deps gcc g++ make pcre2-dev openssl-dev zlib-dev linux-headers ccache \
     && export CC="ccache gcc -fdiagnostics-color=always -g3" \
-    && curl -SL https://openresty.org/download/${OPEN_RESTY_VERSION}.tar.gz | tar xvz \
-    && cd /tmp/src/${OPEN_RESTY_VERSION} && ./configure \
-        --prefix="/usr/local/openresty" \
+    && curl -SL https://nginx.org/download/${NGINX_VERSION}.tar.gz | tar xvz \
+    && cd /tmp/src/${NGINX_VERSION} && ./configure \
+        --prefix=/etc/nginx \
+        --sbin-path=/usr/sbin/nginx \
+        --modules-path=/usr/lib/nginx/modules \
+        --conf-path=/etc/nginx/nginx.conf \
+        --error-log-path=/var/log/nginx/error.log \
+        --http-log-path=/var/log/nginx/access.log \
+        --pid-path=/run/nginx.pid \
+        --lock-path=/run/nginx.lock \
+        --http-client-body-temp-path=/var/cache/nginx/client_temp \
+        --http-proxy-temp-path=/var/cache/nginx/proxy_temp \
+        --http-fastcgi-temp-path=/var/cache/nginx/fastcgi_temp \
+        --http-uwsgi-temp-path=/var/cache/nginx/uwsgi_temp \
+        --http-scgi-temp-path=/var/cache/nginx/scgi_temp \
+        --user=unms \
+        --group=unms \
         --with-cc='ccache gcc -fdiagnostics-color=always -g3' \
-        --with-cc-opt="-DNGX_LUA_ABORT_AT_PANIC" \
-        --with-pcre-jit \
         --with-compat \
-        --without-http_rds_json_module \
-        --without-http_rds_csv_module \
-        --without-lua_rds_parser \
-        --without-mail_pop3_module \
-        --without-mail_imap_module \
-        --without-mail_smtp_module \
-        --with-http_addition_module \   
+        --with-file-aio \
+        --with-threads \
+        --with-http_addition_module \
         --with-http_auth_request_module \
         --with-http_dav_module \
         --with-http_flv_module \
-        --with-http_geoip_module=dynamic \
         --with-http_gunzip_module \
         --with-http_gzip_static_module \
-        --with-http_image_filter_module=dynamic \
         --with-http_mp4_module \
         --with-http_random_index_module \
         --with-http_realip_module \
@@ -150,41 +156,37 @@ RUN apk add --no-cache --virtual .build-deps gcc g++ pcre-dev openssl-dev zlib-d
         --with-http_sub_module \
         --with-http_v2_module \
         --with-http_v3_module \
-        --with-http_xslt_module=dynamic \
-        --with-ipv6 \
         --with-mail \
         --with-mail_ssl_module \
-        --with-md5-asm \
-        --with-sha1-asm \
         --with-stream \
+        --with-stream_realip_module \
         --with-stream_ssl_module \
         --with-stream_ssl_preread_module \
-        --with-threads \
-        --with-luajit-xcflags='-DLUAJIT_NUMMODE=2 -DLUAJIT_ENABLE_LUA52COMPAT' \
-        -j$(nproc) \
     && make -j$(nproc) \
     && make install \
     && apk del .build-deps \
     && rm -rf /tmp/src /var/cache/apk/* \
-    && echo "unms ALL=(ALL) NOPASSWD: /usr/local/openresty/nginx/sbin/nginx -s *" >> /etc/sudoers \
-    && echo "unms ALL=(ALL) NOPASSWD: /bin/cat *" >> /etc/sudoers \
-    && echo "unms ALL=(ALL) NOPASSWD:SETENV: /refresh-configuration.sh *" >> /etc/sudoers
+    && mkdir -p /etc/nginx/generations /var/cache/nginx /var/log/nginx \
+    && echo "unms ALL=(root) NOPASSWD:NOSETENV: /usr/local/sbin/uisp-nginx-admin *" > /etc/sudoers.d/uisp-controller \
+    && chmod 440 /etc/sudoers.d/uisp-controller
 
-COPY --from=unms-crm /etc/nginx/available-servers /usr/local/openresty/nginx/conf/ucrm
+COPY --from=unms-crm /etc/nginx/available-servers /etc/nginx/ucrm
 COPY --from=unms-postgres /usr/local/bin/migrate.sh /
-COPY --from=unms-nginx /entrypoint.sh /refresh-certificate.sh /refresh-configuration.sh /openssl.cnf /ip-whitelist.sh /
-COPY --from=unms-nginx /usr/local/openresty/nginx/templates /usr/local/openresty/nginx/templates
+COPY --from=unms-nginx /entrypoint.sh /refresh-certificate.sh /refresh-configuration.sh /openssl.cnf /ip-whitelist.sh /controller.py /privileged.py /proxy_key.py /
+COPY --from=unms-nginx /usr/local/sbin/uisp-nginx-admin /usr/local/sbin/uisp-nginx-admin
+COPY --from=unms-nginx /etc/nginx/templates /etc/nginx/templates
 COPY --from=unms-nginx /www/public /www/public
 
-RUN chmod +x /entrypoint.sh /refresh-certificate.sh /refresh-configuration.sh /ip-whitelist.sh /migrate.sh \
+RUN chmod +x /entrypoint.sh /refresh-certificate.sh /refresh-configuration.sh /ip-whitelist.sh /migrate.sh /usr/local/sbin/uisp-nginx-admin \
     && sed -i 's#NEW_BIN_DIR="/usr/local/bin"#NEW_BIN_DIR="/usr/bin"#g' /migrate.sh \
     && sed -i "s#-c listen_addresses=''#-c listen_addresses='' -p 50432#g" /migrate.sh \
-    && sed -i "s#80#9081#g" /usr/local/openresty/nginx/conf/ucrm/ucrm.conf \
-    && sed -i "s#81#9082#g" /usr/local/openresty/nginx/conf/ucrm/suspended_service.conf \
-    && sed -i '/conf;/a \ \ include /usr/local/openresty/nginx/conf/ucrm/*.conf;' /usr/local/openresty/nginx/templates/nginx.conf.template \
-    && grep -lr "location /nms/ " /usr/local/openresty/nginx/templates | xargs sed -i "s#location /nms/ #location /nms #g" \
-    && grep -lr "location /crm/ " /usr/local/openresty/nginx/templates | xargs sed -i "s#location /crm/ #location /crm #g"
-# end openresty #
+    && sed -i "s#80#9081#g" /etc/nginx/ucrm/ucrm.conf \
+    && sed -i "s#81#9082#g" /etc/nginx/ucrm/suspended_service.conf \
+    && sed -i "s#include fastcgi_params;#include /etc/nginx/fastcgi_params;#g" /etc/nginx/ucrm/*.conf \
+    && sed -i '/conf;/a \ \ include /etc/nginx/ucrm/*.conf;' /etc/nginx/templates/nginx.conf.template \
+    && grep -lr "location /nms/ " /etc/nginx/templates | xargs sed -i "s#location /nms/ #location /nms #g" \
+    && grep -lr "location /crm/ " /etc/nginx/templates | xargs sed -i "s#location /crm/ #location /crm #g"
+# end nginx #
 
 # start php #
 ENV PHP_VERSION=php-8.3.37
@@ -300,7 +302,7 @@ COPY --from=rabbitmq /usr/local/bin/ct_run /usr/local/bin/dialyzer /usr/local/bi
 
 WORKDIR /home/app/unms
 
-ENV PATH=$PATH:/home/app/unms/node_modules/.bin:/opt/rabbitmq/sbin:/usr/local/openresty/bin \
+ENV PATH=$PATH:/home/app/unms/node_modules/.bin:/opt/rabbitmq/sbin \
     QUIET_MODE=0 \
     PUBLIC_HTTPS_PORT=443 \
     PUBLIC_WS_PORT=443 \
