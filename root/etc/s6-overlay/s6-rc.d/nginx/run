@@ -9,8 +9,7 @@ export UNMS_HOST=127.0.0.1
 export UCRM_HOST=127.0.0.1
 export UCRM_HTTP_PORT=9081
 export UCRM_SUSPEND_PORT=9082
-export OPEN_RESTY_DIR=/usr/local/openresty
-export PATH=$PATH:/usr/local/openresty/bin
+export NGINX_CONF_DIR=/etc/nginx
 . /sharedenv
 
 echo "Starting nginx..."
@@ -22,4 +21,5 @@ cd /
 # Fix permissions
 chown -R unms:unms /cert /config/cert
 
-exec s6-setuidgid root /usr/local/openresty/bin/openresty -g "daemon off;"
+# controller.py supervises nginx and serves the private UISP proxy API on port 12345
+exec s6-setuidgid root python3 /controller.py nginx -g "daemon off;"
