@@ -1,0 +1,39 @@
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      uisp:
+        patterns:
+          - "ubnt/*"
+      base-images:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "ubnt/*"
+    ignore:
+      # 3.2.x is a separate release line; move to it by hand
+      - dependency-name: "ubnt/unms"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "ubnt/unms-nginx"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "ubnt/unms-netflow"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "ubnt/unms-siridb"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "ubnt/unms-postgres"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # pinned to the version that matches unms-postgres and the patch in patches/
+      - dependency-name: "timescale/timescaledb"
+      - dependency-name: "rabbitmq"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
