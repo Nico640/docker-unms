@@ -55,6 +55,7 @@ RUN apk add --no-cache --virtual .build-deps python3 g++ glib-dev meson expat-de
     && sed -i 's#"@ubnt/link-core": ".*"#"@ubnt/link-core": "file:./tmp/link-core"#g' package.json \
     && sed -i 's# "sharp": "0.32.4"# "sharp": "0.32.5"#g' package.json \
     && sed -i '$i,"resolutions": { "cheerio": "1.0.0-rc.5" }' package.json \
+    && npm pkg set dependencies.tar=7.5.19 \
     && rm -rf node_modules \
     && CHILD_CONCURRENCY=1 yarn install --production --no-cache --ignore-engines --network-timeout 100000 \
     && yarn cache clean \
