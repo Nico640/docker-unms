@@ -1,5 +1,5 @@
 [![GitHub Release](https://img.shields.io/github/v/release/Nico640/docker-unms?style=flat-square)](https://github.com/nico640/docker-unms/releases)
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/nico640/docker-unms/docker-release.yml?branch=master&style=flat-square)](https://github.com/Nico640/docker-unms/actions/workflows/docker-release.yml)
+[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/nico640/docker-unms/docker-tag.yml?style=flat-square)](https://github.com/Nico640/docker-unms/actions/workflows/docker-tag.yml)
 
 # Docker UISP (formerly UNMS)
 
